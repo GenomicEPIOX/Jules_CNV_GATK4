@@ -1,0 +1,76 @@
+configfile: "workflow/config/config.yaml"
+
+import os
+import math
+
+# ------------------------------------------------------------------------------
+# Sample Management Logic
+# ------------------------------------------------------------------------------
+
+def load_samples(file_path):
+    """Reads a file of sample IDs (one per line) and returns a list."""
+    if not os.path.exists(file_path):
+        return []
+    with open(file_path, 'r') as f:
+        return [line.strip() for line in f if line.strip()]
+
+# Load all samples
+ALL_SAMPLES = load_samples(config.get("sample_list", "workflow/config/samples.txt"))
+
+# Load model samples (Cohort)
+# If not specified or empty, we could default to the first N,
+# but the user should explicitly provide them for control.
+MODEL_SAMPLES = load_samples(config.get("model_sample_list", "workflow/config/model_samples.txt"))
+
+if not MODEL_SAMPLES and ALL_SAMPLES:
+    # Fallback: take first 100 if not specified (optional safety, or just fail)
+    # The user asked to "use 100 representative samples".
+    # We'll assume they put them in the file.
+    # If the file is empty during dev, we might warn.
+    pass
+
+# Determine Case samples (those not in model, or all of them?)
+# Usually, you can run Case mode on samples that were also in the Cohort,
+# but often you run it on new samples.
+# The user said: "create a model so that we can use that to do the CNV calling on all CRAM files."
+# This implies we call on ALL files using the model.
+CASE_SAMPLES = ALL_SAMPLES
+
+# Batching Logic
+BATCH_SIZE = config.get("batch_size", 100)
+
+def get_batches(samples, batch_size):
+    """Yields batches of samples."""
+    for i in range(0, len(samples), batch_size):
+        yield samples[i:i + batch_size]
+
+# Create batch definitions
+# We need to give each batch a unique ID for the output directory/files.
+# e.g., batch_0, batch_1...
+BATCHES = {}
+for i, batch in enumerate(get_batches(CASE_SAMPLES, BATCH_SIZE)):
+    batch_id = f"batch_{i:04d}"
+    BATCHES[batch_id] = batch
+
+# Debug output (visible when parsing)
+# print(f"Total Samples: {len(ALL_SAMPLES)}")
+# print(f"Model Samples: {len(MODEL_SAMPLES)}")
+# print(f"Total Batches: {len(BATCHES)}")
+
+# ------------------------------------------------------------------------------
+# Workflow Selection
+# ------------------------------------------------------------------------------
+tool = config.get("workflow_tool", "gatk")
+
+# ------------------------------------------------------------------------------
+# Includes
+# ------------------------------------------------------------------------------
+if tool == "gatk":
+    include: "rules/gatk_cnv.smk"
+elif tool == "cnvkit":
+    include: "rules/cnvkit.smk"
+
+rule all:
+    input:
+        expand("results/gatk/postprocessed/{sample}.vcf.gz", sample=CASE_SAMPLES) if tool == "gatk" else \
+        expand("results/cnvkit/calls/{sample}.vcf", sample=CASE_SAMPLES)

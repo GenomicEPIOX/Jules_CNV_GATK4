@@ -1,0 +1,56 @@
+# Configuration for GATK4 Germline CNV / CNVkit Workflow
+
+# ------------------------------------------------------------------------------
+# General Settings
+# ------------------------------------------------------------------------------
+# Workflow to run: "gatk" or "cnvkit"
+workflow_tool: "gatk"
+
+# Batch size for GATK Case Mode processing
+batch_size: 100
+
+# ------------------------------------------------------------------------------
+# Input Data
+# ------------------------------------------------------------------------------
+# Path to a text file containing the list of all Sample IDs to process (one per line)
+sample_list: "config/samples.txt"
+
+# Path to a text file containing the list of Sample IDs to use for Model Building (Cohort)
+# Ideally 100 representative samples.
+model_sample_list: "config/model_samples.txt"
+
+# Path pattern for CRAM files.
+# Use {sample} as the placeholder for the sample ID.
+# Example: /data/exome/crams/{sample}.cram
+cram_path_pattern: "/path/to/crams/{sample}.cram"
+
+# ------------------------------------------------------------------------------
+# Reference Data
+# ------------------------------------------------------------------------------
+# Reference Genome (FASTA) - Must be indexed (.fai, .dict)
+reference_fasta: "/path/to/reference/Homo_sapiens_assembly38.fasta"
+
+# Target Intervals (BED or Interval List)
+# This defines the captured regions (exome targets)
+targets_bed: "/path/to/intervals/targets.bed"
+
+# Blacklist Intervals (BED)
+# Regions to exclude (e.g., centromeres, high coverage regions)
+blacklist_bed: "/path/to/intervals/blacklist.bed"
+
+# ------------------------------------------------------------------------------
+# Containers (Singularity)
+# ------------------------------------------------------------------------------
+# Official Broad GATK Docker image
+gatk_container: "docker://broadinstitute/gatk:4.4.0.0"
+
+# CNVkit Docker image
+cnvkit_container: "docker://etal/cnvkit:0.9.10"
+
+# ------------------------------------------------------------------------------
+# Resource Management (Slurm defaults)
+# ------------------------------------------------------------------------------
+# These can be overridden by a cluster profile
+resources:
+  mem_mb: 8000
+  time: "04:00:00"

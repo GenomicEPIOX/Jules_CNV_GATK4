@@ -1,0 +1,91 @@
+# Scalable GATK4 Germline CNV & CNVkit Workflow
+
+This Snakemake workflow is designed to process **50,000 Exome-seq CRAM files** for Germline CNV calling. It supports:
+1.  **GATK4 GermlineCNVCaller** (Model Building + Batched Case Calling).
+2.  **CNVkit** (Alternative).
+
+It is optimized for **Slurm** clusters and **Singularity** containers.
+
+## 1. Directory Structure
+
+```
+workflow/
+├── config/
+│   ├── config.yaml          # Main configuration
+│   ├── samples.txt          # List of all Sample IDs
+│   └── model_samples.txt    # List of 100 IDs for Model Building
+├── rules/
+│   ├── gatk_cnv.smk         # GATK specific rules
+│   └── cnvkit.smk           # CNVkit specific rules
+├── run_slurm.sh             # Slurm submission script
+└── Snakefile                # Main workflow entry point
+```
+
+## 2. Setup
+
+### Configuration
+Edit `workflow/config/config.yaml`:
+*   **Paths:** Set `cram_path_pattern`, `reference_fasta`, `targets_bed` (capture kit), and `blacklist_bed`.
+*   **Tool:** Set `workflow_tool: "gatk"` or `"cnvkit"`.
+*   **Containers:** Verify the docker/singularity URLs.
+
+### Input Lists
+1.  **`workflow/config/samples.txt`**: Add all 50,000 Sample IDs (one per line).
+2.  **`workflow/config/model_samples.txt`**: Select 100 representative samples (good quality, diverse) from your cohort. These will be used to train the PCA model (GATK) or create the Reference (CNVkit).
+
+## 3. Workflow Logic
+
+### GATK4 Strategy
+1.  **Preprocessing:** All samples undergo `CollectReadCounts` (scattered).
+2.  **Model Building (Cohort):** The 100 samples in `model_samples.txt` are used to run `GermlineCNVCaller` in **COHORT** mode. This learns the systematic noise (PCA) and biases.
+3.  **Case Calling:** The remaining samples are split into **batches of 100**. Each batch is processed by `GermlineCNVCaller` in **CASE** mode using the pre-trained model. This is efficient and scalable.
+4.  **Post-processing:** VCFs are generated for each sample.
+
+### CNVkit Strategy
+1.  **Coverage:** Calculated for all samples.
+2.  **Reference:** Built from the 100 model samples.
+3.  **Batch Processing:** All other samples are processed against this reference.
+
+## 4. Execution
+
+### Running on Slurm
+The workflow is configured to limit concurrency to **100 jobs** (`--jobs 100`) to respect cluster limits.
+
+1.  Edit `workflow/run_slurm.sh` to match your partition/account.
+2.  Submit the master job:
+    ```bash
+    sbatch workflow/run_slurm.sh
+    ```
+
+Ensure you have `snakemake` and `apptainer`/`singularity` installed.
+If using the modern Snakemake Slurm plugin:
+```bash
+pip install snakemake-executor-plugin-slurm
+```
+
+## 5. Filtering & Best Practices (Crucial)
+
+To get the "very best" CNV calls, filtering is essential. Raw output contains many False Positives.
+
+### GATK4 Filtering
+*   **QS (Quality Score):** This is the Phred-scaled probability that the call is correct.
+    *   **Recommendation:** Filter calls with `QS < 30` (or `QS < 20` for higher sensitivity).
+    *   *Command:* `bcftools filter -i 'QS >= 30' input.vcf.gz`
+*   **Number of Bins / Size:** Exome data is noisy at single-exon resolution.
+    *   **Recommendation:** Filter events spanning fewer than 3 bins (targets) unless QS is very high.
+*   **Frequency:** Check the frequency of the CNV in your cohort. If it appears in >10% of samples (and isn't a known polymorphism), it might be a systematic artifact not captured by the model.
+
+### CNVkit Filtering
+*   **Log2 Ratio:**
+    *   **Deletions:** typically `log2 < -0.4` (heterozygous) or `< -1.0` (homozygous).
+    *   **Duplications:** `log2 > 0.3`.
+*   **Weight / Probes:** Trust calls covered by multiple probes (targets).
+*   **Scatter:** High scatter in a sample indicates poor quality.
+
+### Model Selection
+*   **The 100 Samples:** Ensure these samples are **sex-balanced** if calling on X/Y.
+*   **Batch Effects:** If your 50,000 samples come from different sequencing batches/centers, try to include representatives from each in the model, or build separate models per batch.
+
+## 6. Output
+*   **GATK:** `results/gatk/postprocessed/{sample}.vcf.gz`
+*   **CNVkit:** `results/cnvkit/calls/{sample}.vcf`
