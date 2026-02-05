@@ -15,9 +15,9 @@ batch_size: 100
 # Path to a text file containing the list of all Sample IDs to process (one per line)
 sample_list: "config/samples.txt"
 
-# Path to a text file containing the list of Sample IDs to use for Model Building (Cohort)
-# Ideally 100 representative samples.
-model_sample_list: "config/model_samples.txt"
+# Path to the pre-trained GATK4 CNV Model directory
+# This must be generated first using the workflow/Model_Builder.smk script
+gatk_model_path: "results/gatk/model/cnv_cohort-model"
 
 # Path pattern for CRAM files.
 # Use {sample} as the placeholder for the sample ID.

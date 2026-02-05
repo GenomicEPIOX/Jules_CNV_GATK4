@@ -17,24 +17,16 @@ def load_samples(file_path):
 # Load all samples
 ALL_SAMPLES = load_samples(config.get("sample_list", "workflow/config/samples.txt"))
 
-# Load model samples (Cohort)
-# If not specified or empty, we could default to the first N,
-# but the user should explicitly provide them for control.
-MODEL_SAMPLES = load_samples(config.get("model_sample_list", "workflow/config/model_samples.txt"))
-
-if not MODEL_SAMPLES and ALL_SAMPLES:
-    # Fallback: take first 100 if not specified (optional safety, or just fail)
-    # The user asked to "use 100 representative samples".
-    # We'll assume they put them in the file.
-    # If the file is empty during dev, we might warn.
-    pass
-
-# Determine Case samples (those not in model, or all of them?)
-# Usually, you can run Case mode on samples that were also in the Cohort,
-# but often you run it on new samples.
-# The user said: "create a model so that we can use that to do the CNV calling on all CRAM files."
-# This implies we call on ALL files using the model.
+# Case samples
 CASE_SAMPLES = ALL_SAMPLES
+
+# Model samples are not loaded here for GATK anymore (pre-built).
+# However, for CNVkit, we still need them to build the reference if running in one go.
+tool = config.get("workflow_tool", "gatk")
+if tool == "cnvkit":
+    MODEL_SAMPLES = load_samples(config.get("model_sample_list", "workflow/config/model_samples.txt"))
+else:
+    MODEL_SAMPLES = []
 
 # Batching Logic
 BATCH_SIZE = config.get("batch_size", 100)
@@ -60,7 +52,7 @@ for i, batch in enumerate(get_batches(CASE_SAMPLES, BATCH_SIZE)):
 # ------------------------------------------------------------------------------
 # Workflow Selection
 # ------------------------------------------------------------------------------
-tool = config.get("workflow_tool", "gatk")
+# tool variable is already defined above
 
 # ------------------------------------------------------------------------------
 # Includes

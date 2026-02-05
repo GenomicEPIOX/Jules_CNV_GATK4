@@ -79,50 +79,12 @@ rule collect_read_counts:
         """
 
 # ------------------------------------------------------------------------------
-# GATK4 Germline CNV - Model Building (Cohort)
-# ------------------------------------------------------------------------------
-
-rule cnv_cohort_model:
-    input:
-        counts = expand("results/gatk/counts/{sample}.hdf5", sample=MODEL_SAMPLES),
-        annotated_intervals = "results/gatk/intervals/annotated.tsv"
-    output:
-        model_dir = directory("results/gatk/model"),
-        # We need to capture the exact path GATK writes to.
-        # --output-dir results/gatk/model --output-prefix cnv_cohort
-        # It creates results/gatk/model/cnv_cohort-model
-        # We'll use a marker file or just the directory.
-        done_marker = touch("results/gatk/model/model_built.done")
-    log:
-        "logs/gatk/cnv_cohort_model.log"
-    singularity:
-        config["gatk_container"]
-    resources:
-        mem_mb = 16000,
-        time = "12:00:00"
-    params:
-        inputs = lambda wildcards, input: " -I ".join(input.counts),
-        prefix = "cnv_cohort"
-    shell:
-        """
-        gatk GermlineCNVCaller \
-            --run-mode COHORT \
-            -L {input.annotated_intervals} \
-            -I {params.inputs} \
-            --output-dir {output.model_dir} \
-            --output-prefix {params.prefix} \
-            > {log} 2>&1
-        """
-
-# ------------------------------------------------------------------------------
 # GATK4 Germline CNV - Case Calling (Batched)
 # ------------------------------------------------------------------------------
 
 rule cnv_case_calling:
     input:
         counts = lambda wildcards: expand("results/gatk/counts/{sample}.hdf5", sample=BATCHES[wildcards.batch_id]),
-        model_done = "results/gatk/model/model_built.done",
-        model_dir = "results/gatk/model", # Dependency
         annotated_intervals = "results/gatk/intervals/annotated.tsv"
     output:
         batch_dir = directory("results/gatk/calls/{batch_id}")
@@ -135,9 +97,8 @@ rule cnv_case_calling:
         time = "08:00:00"
     params:
         inputs = lambda wildcards, input: " -I ".join(input.counts),
-        # Path to the actual model parameters inside the model_dir
-        # Usually {model_dir}/cnv_cohort-model
-        model_path = "results/gatk/model/cnv_cohort-model"
+        # Path to the pre-trained model defined in config
+        model_path = config["gatk_model_path"]
     shell:
         """
         gatk GermlineCNVCaller \
@@ -168,7 +129,6 @@ def get_sample_index_in_batch(sample):
 rule postprocess_cnv:
     input:
         batch_dir = lambda wc: f"results/gatk/calls/{get_batch_for_sample(wc.sample)}",
-        model_done = "results/gatk/model/model_built.done",
         ref = config["reference_fasta"]
     output:
         vcf = "results/gatk/postprocessed/{sample}.vcf.gz",
@@ -181,30 +141,18 @@ rule postprocess_cnv:
     resources:
         mem_mb = 4000
     params:
-        # GATK output structure: output_dir/prefix-calls/SAMPLE_0/sample_0-calls
-        # Actually it varies by version.
-        # Often: {output_dir}/case_call-calls/SAMPLE_{index}_name/...
-        # Let's assume standard structure:
-        # The tool creates a folder per sample inside output_dir/case_call-calls/
-        # But wait, GermlineCNVCaller in CASE mode with --output-prefix case_call
+        # GATK GermlineCNVCaller in CASE mode with --output-prefix case_call
         # creates "results/gatk/calls/{batch_id}/case_call-calls" directory.
-        # Inside that, it has "SAMPLE_0", "SAMPLE_1", etc.
-        # We need to find the right one.
-        # Since we know the index, we can predict it.
-        # Directory name is usually "SAMPLE_{index}".
-        calls_path = lambda wc: f"results/gatk/calls/{get_batch_for_sample(wc.sample)}/case_call-calls/SAMPLE_{get_sample_index_in_batch(wc.sample)}",
+        # PostprocessGermlineCNVCalls expects the shard directory containing SAMPLE_N subdirectories.
+        calls_shard_path = lambda wc: f"results/gatk/calls/{get_batch_for_sample(wc.sample)}/case_call-calls",
         # Model path
-        model_path = "results/gatk/model/cnv_cohort-model",
+        model_path = config["gatk_model_path"],
         sample_index = lambda wc: get_sample_index_in_batch(wc.sample)
     shell:
         """
-        # We need to find the correct call directory.
-        # The params.calls_path is a guess. We might need to wildcards it or use python to find it.
-        # To be safe, we pass the directory that *contains* the tool output.
-
         gatk PostprocessGermlineCNVCalls \
             --model-shard-path {params.model_path} \
-            --calls-shard-path {params.calls_path} \
+            --calls-shard-path {params.calls_shard_path} \
             --all-ploidies-sample-index {params.sample_index} \
             --output-genotyped-intervals {output.vcf} \
             --output-genotyped-segments {output.segments} \
